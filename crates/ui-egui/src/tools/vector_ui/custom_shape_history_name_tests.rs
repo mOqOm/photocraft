@@ -3,11 +3,26 @@
 //! `shape.presets.place` run without the tool keeps "New Shape Layer". A Line tool combine drag
 //! is likewise named "Line Tool", as #13244 measured.
 
+use craft::behavior::kurbo::Rect;
+use craft::draw::geometry::ShapeGeometry;
+use craft::draw::ui::VectorMode;
+use craft::keymap::Mods;
 use serde_json::json;
 
 use super::*;
+use crate::tools::vector_ui::shapes::{finish_drag, kind_of};
 
-fn app() -> PhotocraftApp {
+/// Commits a drag of `tool` from `start` to `end` as the canvas does on release.
+fn finish_shape(app: &mut PhotocraftApp, tool: Tool, start: [f64; 2], end: [f64; 2]) {
+    let geometry = match tool {
+        Tool::Line => ShapeGeometry::Line { from: (start[0], start[1]).into(), to: (end[0], end[1]).into(), weight: 1.0 },
+        Tool::CustomShape => ShapeGeometry::Custom { rect: Rect::new(start[0], start[1], end[0], end[1]), keep_proportions: false },
+        other => panic!("no drag geometry for {other:?}"),
+    };
+    finish_drag(app, kind_of(tool), &geometry, Mods::default());
+}
+
+fn app() -> Box<PhotocraftApp> {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
     app.session.execute("file.new", json!({"width": 800, "height": 600})).unwrap();
     app.sync_views();
@@ -25,7 +40,7 @@ fn last_step(app: &PhotocraftApp) -> Option<&str> {
 /// Drag the Custom Shape tool and check it added exactly one "Custom Shape Tool" step.
 fn drag_is_one_custom_shape_step(app: &mut PhotocraftApp, start: [f64; 2], end: [f64; 2]) {
     let n = steps(app);
-    finish_shape(app, Tool::CustomShape, start, end, egui::Modifiers::NONE);
+    finish_shape(app, Tool::CustomShape, start, end);
     assert!(!app.ui.status_error, "{}", app.ui.status);
     assert_eq!(steps(app), n + 1);
     assert_eq!(last_step(app), Some("Custom Shape Tool"));
@@ -47,7 +62,7 @@ fn shape_mode_drags_are_one_step_named_custom_shape_tool() {
 #[test]
 fn each_path_mode_drag_is_one_step_named_custom_shape_tool() {
     let mut app = app();
-    app.ui.tool_options.shape_mode = "path".into();
+    app.ui.tool_options.shape_mode = VectorMode::Path;
     drag_is_one_custom_shape_step(&mut app, [100.0, 100.0], [200.0, 200.0]);
     drag_is_one_custom_shape_step(&mut app, [400.0, 300.0], [600.0, 400.0]);
     assert_eq!(app.session.active().unwrap().doc.work_path.as_ref().unwrap().subpaths.len(), 2);
@@ -64,11 +79,11 @@ fn placing_a_shape_without_the_tool_keeps_new_shape_layer() {
 #[test]
 fn a_line_combine_drag_into_its_layer_is_named_line_tool() {
     let mut app = app();
-    finish_shape(&mut app, Tool::Line, [100.0, 100.0], [300.0, 100.0], egui::Modifiers::NONE);
+    finish_shape(&mut app, Tool::Line, [100.0, 100.0], [300.0, 100.0]);
     let layers = app.session.active().unwrap().doc.layers.len();
     app.ui.tool_options.shape_path_op = "combine".into();
     let n = steps(&app);
-    finish_shape(&mut app, Tool::Line, [100.0, 200.0], [300.0, 200.0], egui::Modifiers::NONE);
+    finish_shape(&mut app, Tool::Line, [100.0, 200.0], [300.0, 200.0]);
     assert_eq!(steps(&app), n + 1);
     assert_eq!(last_step(&app), Some("Line Tool"));
     assert_eq!(app.session.active().unwrap().doc.layers.len(), layers, "joined the line layer");
